@@ -728,12 +728,18 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
 {
     //fixed wing only
     static float lastspeed = -1.0f;
+    static float speedRate = 0.0f;
+    static float timeSinceSpeedSample = 0.0f;
     float currentspeed = 0;
+    bool newSpeedSample = false;
+    timeSinceSpeedSample += dT;
+
 #ifdef USE_PITOT
     if (pitotGetValidForAirspeed())
     {
         // first choice is airspeed
 		currentspeed = getAirspeedEstimate();
+        newSpeedSample = true;
         *acc_ignore_slope_multipiler = 4.0f;
     }
     else
@@ -746,7 +752,8 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
         if (gpsSol.flags.gpsHeartbeat != lastGPSHeartbeat) {
             lastGPSHeartbeat = gpsSol.flags.gpsHeartbeat;
             float GPS3Dspeed = calc_length_pythagorean_3D(gpsSol.velNED[X], gpsSol.velNED[Y], gpsSol.velNED[Z]);
-            GPS3DspeedFiltered = pt1FilterApply4(&GPS3DspeedFilter, GPS3Dspeed, IMU_ROTATION_LPF, dT);
+            GPS3DspeedFiltered = pt1FilterApply4(&GPS3DspeedFilter, GPS3Dspeed, IMU_ROTATION_LPF, timeSinceSpeedSample);
+            newSpeedSample = true;
         }
         currentspeed = GPS3DspeedFiltered;
         *acc_ignore_slope_multipiler = 4.0f;
@@ -755,13 +762,21 @@ static void imuCalculateTurnRateacceleration(fpVector3_t *vEstcentrifugalAccelBF
     {
         //third choice is fixedWingReferenceAirspeed
         currentspeed = pidProfile()->fixedWingReferenceAirspeed;
+        newSpeedSample = true;
         *acc_ignore_slope_multipiler = 1.0f;
     }
-    float speed_change = lastspeed > 0 ? currentspeed - lastspeed : 0;
-    vEstcentrifugalAccelBF->x = -speed_change/dT;
+
+    if (newSpeedSample) {
+        if (lastspeed > 0 && timeSinceSpeedSample > 0.0f) {
+            speedRate = (currentspeed - lastspeed) / timeSinceSpeedSample;
+        }
+        lastspeed = currentspeed;
+        timeSinceSpeedSample = 0.0f;
+    }
+
+    vEstcentrifugalAccelBF->x = -speedRate;
     vEstcentrifugalAccelBF->y = -currentspeed*imuMeasuredRotationBFFiltered.z;
     vEstcentrifugalAccelBF->z = currentspeed*imuMeasuredRotationBFFiltered.y;
-    lastspeed = currentspeed;
 }
 
 fpQuaternion_t* getTailSitterQuaternion(bool normal2tail){
